@@ -1,4 +1,8 @@
-# Working on DistInterleave
+# DistInterleave
+
+VarispeedDelay sets the development, design and UX standards. When the sibling
+checkout is available, consult `../VarispeedDelay/AGENTS.md` for engineering
+conventions and `../VarispeedDelay/STYLE.md` before changing controls.
 
 ## Scope and architecture
 
@@ -35,47 +39,58 @@ semantics before changing behavior.
   Mode to L/R. The editor must show only the effective sidechain choice.
 - Main input, sidechain, and output each support mono/stereo independently.
   An absent sidechain passes the main signal through; an enabled silent sidechain
-  participates as silence.
+  triggers silence handling.
 - Channels defaults to Independent and is disabled in L/R. Left/Right detection
   uses the selected channel's boundaries for the whole stereo source.
 - Gain is linear 0-2x after mixing, default 1x. Mix is linear 0-100%, default 100%.
   Do not add clipping, saturation, limiting, or normalization.
-- Preserve existing parameter IDs (`mode`, `channels`, `cycles`, `gain`, `mix`)
-  and saved-state compatibility. Document intentional changes to live latency,
-  source selection, or dry/wet behavior.
+- Preserve existing parameter IDs (`mode`, `channels`, `cycles`, `gain`, `mix`,
+  `threshold`, `silenceMode`) and saved-state compatibility. Document intentional
+  changes to live latency, source selection or dry/wet behavior.
+- Detect activity separately per source. Either channel keeps a stereo bus
+  active. Silence needs 50 ms below threshold. Recovery is immediate.
+  Mute and Bypass override Mix, even at 0%. Bypass passes the active source
+  through Gain. Both silent means mute. Reset capture on activity changes.
+- Preserve `DistInterleaveState`. Old sessions lack `threshold` and `silenceMode`
+  (version hint 2) and must restore -90 dBFS and Mute.
+- Read inputs before writing outputs. In mono-to-stereo layouts output R can
+  alias sidechain L. Avoid large buffer copies. Keep work bounded per sample
+  and independent of block size.
 
-## Real-time and code conventions
+## UI and interaction
 
-- Allocate audio storage in preparation, not in `processBlock` or engine capture
-  and playback. Avoid audio-thread locks, I/O, logging, and large buffer copies.
-- Read aliased main/sidechain inputs before writing output. In mono-to-stereo
-  layouts the output right channel can share storage with the first sidechain
-  channel in JUCE's process buffer.
-- Use bounded work per sample and keep results independent of host block size.
-- Follow the surrounding C++ style and use descriptive names. Keep DSP changes
-  separate from presentation concerns. Use ASCII in UI string literals.
-- Match the existing slate surface, cyan headings, green value arcs, and flat
-  controls. Use palette/font helpers in `LookAndFeel.h`; keep the editor's fixed
-  design coordinates and scale the surface when resizing.
-- Keep controls accessible through typed values, double-click reset, shift-drag
-  fine adjustment, and contextual footer help. Check disabled controls and mono layouts.
+Keep the 846x330 design coordinates in `src/PluginEditor.cpp`. Scale the surface
+and painting together at a fixed aspect ratio. Reuse `src/LookAndFeel.*`,
+the 270-degree knobs and the 15 Hz status timer.
 
-## Build and verify
+- Use flat surfaces, thin dividers, cyan section headings, green values and active
+  states, and red signal warnings. Keep colours in the local palette and publish
+  control state from the editor. Use `uiFont` / `monoFont` with `withPointHeight`.
+- Click a value to type it, Shift-drag for fine adjustment and double-click to
+  restore the parameter default. Test that the displayed text round-trips with
+  its unit. Keep the requested value distinct from any effective DSP readout.
+- Give each control hover help in the single-line footer. Show the standing hint
+  when idle and technical details over `?`. Update live readouts on the message
+  thread and repaint only when the displayed state changes.
 
-JUCE is pinned in `CMakeLists.txt`. CMake fetches it automatically; an existing
-checkout can be supplied through `JUCE_SOURCE_DIR`. Do not hard-code a developer's
-absolute checkout path into tracked files.
+## Build and verification
+
+CMake 3.22+ fetches pinned JUCE. To reuse a local checkout, pass
+`-DJUCE_SOURCE_DIR=/path/to/JUCE` at configure time. Keep local paths out of Git.
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 6
-ctest --test-dir build --output-on-failure
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --config Release --parallel 6
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-For DSP/routing changes, add meaningful regression coverage and run the engine
-and processor tests. For target or wrapper changes, build the affected formats.
-The AU test needs macOS audio-component service access; a restrictive sandbox can
-block registration even when the bundle is valid.
+Extend the engine and processor tests for DSP or routing changes. Build affected
+formats for wrapper changes. On macOS `au_load_and_render` uses `tools/AUSmoke.cpp`
+without installing the AU and needs access to audio component services.
+For an explicit AU install, `./install-au.sh` defaults to user scope and runs `auval`.
+
+Test mono under Mode automation, independent bus widths, Mute and Bypass at
+Mix 0, and a disabled vs connected silent sidechain. Inspect Channels in L/R.
 
 Engine sanitizers can run without JUCE:
 
@@ -85,25 +100,40 @@ clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
 /tmp/DistInterleaveEngineTests
 ```
 
-For UI changes, render and inspect both stereo and mono previews:
+### Screenshots
+
+Build the optional `tools/Screenshot.cpp` target. Inspect the 2x PNGs for
+layout, disabled states and footer clipping. These commands use a single-config
+build and leave the checked-in previews untouched.
 
 ```sh
-cmake --build build --target DistInterleaveShot --parallel 6
-./build/DistInterleaveShot docs/preview.png
-./build/DistInterleaveShot docs/preview-mono.png mono
+cmake --build build --config Release --target DistInterleaveShot
+./build/DistInterleaveShot build/stereo.png
+./build/DistInterleaveShot build/mono.png mono
+./build/DistInterleaveShot build/help.png stereo 822 315
 ```
 
-On macOS, the standalone UI smoke test opens and closes the window without
-enabling hardware audio:
+For the macOS standalone, open and close the window without starting hardware audio.
 
 ```sh
 ./build/DistInterleave_Standalone_artefacts/Release/DistInterleave.app/Contents/MacOS/DistInterleave --smoke-test
 ```
 
-Documentation-only changes need link/command review, not an audio rebuild.
-Never commit generated build trees, local dependency checkouts, plugin binaries,
-credentials, or machine-specific CMake caches. Keep `README.md` current when
-controls, routing, targets, or build commands change.
+## Development
+
+- Keep diffs focused. Use descriptive names and explain only non-obvious constraints.
+  Use short imperative commit subjects without a trailing period. Push only on request.
+- Prepare storage up front. Keep audio work bounded, with no allocation, locks,
+  file I/O, logging or UI calls in the callback. Publish snapshots or atomics to the UI.
+- Preserve host parameter IDs, version hints, defaults and state loading. Check old
+  sessions and normalised automation separately. Appending a choice preserves indices
+  but can move existing values on the host's 0-1 scale.
+- Use `juce::FontOptions` and ASCII string literals for JUCE text. Keep generated
+  builds and local dependencies out of Git.
+- Verify code in Release with zero warnings. For documentation alone, check commands,
+  paths and references.
+
+Update `README.md` when controls, routing, targets or build commands change.
 
 ## Source provenance
 
