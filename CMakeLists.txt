@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(DistInterleave VERSION 0.2.0 LANGUAGES C CXX)
 
+include(libs/PluginKit/cmake/PluginKit.cmake)
+
 set(JUCE_SOURCE_DIR "" CACHE PATH "Existing JUCE checkout (optional)")
 if(JUCE_SOURCE_DIR)
     add_subdirectory("${JUCE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/JUCE")
@@ -71,7 +73,6 @@ if(APPLE)
     endforeach()
 endif()
 
-include(CTest)
 if(BUILD_TESTING)
     add_executable(EngineTests tests/EngineTests.cpp)
     target_include_directories(EngineTests PRIVATE src)
@@ -82,13 +83,12 @@ if(BUILD_TESTING)
     add_test(NAME processor COMMAND ProcessorTests)
 endif()
 
-add_executable(DistInterleaveShot EXCLUDE_FROM_ALL tools/Screenshot.cpp)
-target_link_libraries(DistInterleaveShot PRIVATE DistInterleave juce::juce_audio_utils)
 
-if(APPLE AND BUILD_TESTING)
-    add_executable(AUSmoke tools/AUSmoke.cpp)
-    target_compile_features(AUSmoke PRIVATE cxx_std_20)
-    target_link_libraries(AUSmoke PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
-    add_dependencies(AUSmoke DistInterleave_AU)
-    add_test(NAME au_load_and_render COMMAND AUSmoke "$<TARGET_BUNDLE_DIR:DistInterleave_AU>")
+
+kit_shot(DistInterleave)
+if(BUILD_TESTING)
+    add_test(NAME standalone COMMAND DistInterleave_Standalone --smoke-test)
+    set_tests_properties(standalone PROPERTIES TIMEOUT 20)
 endif()
+kit_tests(DistInterleave)
+kit_au(DistInterleave)

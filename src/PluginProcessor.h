@@ -1,4 +1,5 @@
 #pragma once
+#include "../libs/PluginKit/diagnostics/Trace.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "InterleaveEngine.h"
 
@@ -32,6 +33,7 @@ public:
     juce::AudioProcessorValueTreeState parameters;
 
 private:
+    KIT_TRACE_MEMBER("DistInterleave mode")
     static juce::AudioProcessorValueTreeState::ParameterLayout makeParameters();
     std::atomic<float>* mode = nullptr;
     std::atomic<float>* channels = nullptr;

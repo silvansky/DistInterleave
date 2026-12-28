@@ -118,8 +118,9 @@ line tools on macOS). JUCE is pinned to commit
 existing checkout is supplied:
 
 ```sh
-git clone https://github.com/silvansky/DistInterleave.git
+git clone --recurse-submodules https://github.com/silvansky/DistInterleave.git
 cd DistInterleave
+git submodule update --init --recursive
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 6
 ctest --test-dir build --output-on-failure
@@ -211,3 +212,27 @@ The palette, typography, knobs, and control styling follow VarispeedDelay's
 MIT option; the required notice is in `LICENSE.txt`.
 JUCE and its bundled dependencies retain their own licenses; see the pinned
 JUCE checkout's `LICENSE.md` for its AGPL/commercial licensing options.
+
+## Reproducing the checks
+
+Initialize [PluginKit](https://github.com/silvansky/PluginKit) and any other
+submodules with `git submodule update --init --recursive` before configuring.
+After a Release build with `BUILD_TESTING=ON`, run these commands from the root.
+
+```sh
+ctest --test-dir build -C Release --output-on-failure --no-tests=error
+cmake --build build --config Release --target DistInterleaveShot
+build/DistInterleaveShot --list
+build/DistInterleaveShot --out build/editor.png --scale 1 --layout 1:2:2
+```
+
+With a multi-config generator look in `build/Release/` for the renderer.
+See the [Shot options](https://github.com/silvansky/PluginKit#integration)
+for WAV input, bus layouts, parameter overrides and hover coordinates.
+On macOS CTest loads the built AU directly. To install it separately, run
+`./install-au.sh` for the current user or `./install-au.sh --system` for all users.
+The script backs up an existing component and runs `auval`.
+
+The workflow checks Release builds and archives on pull requests, main and
+manual runs. A matching version tag enables publication after the workflow
+verifies the draft release assets. macOS signing is ad hoc without notarization.

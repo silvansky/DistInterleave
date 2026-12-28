@@ -1,0 +1,3 @@
+[submodule "libs/PluginKit"]
+	path = libs/PluginKit
+	url = https://github.com/silvansky/PluginKit.git

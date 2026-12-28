@@ -3,6 +3,10 @@
 #include <cstdlib>
 #include <iostream>
 
+namespace {
+// These fixtures use exactly representable levels and test sample equality.
+constexpr std::equal_to<float> exact {};
+
 void require(bool condition, const char* message)
 {
     if (!condition) { std::cerr << message << '\n'; std::exit(1); }
@@ -37,7 +41,7 @@ std::vector<float> render(int blockSize, int main, int side, int out, int mode, 
         block.clear();
         for (int c = 0; c < main + side; ++c)
             for (int i = 0; i < count; ++i)
-                block.setSample(c, i, static_cast<float>(std::sin((start + i) * 0.07 * (c + 1))) * (0.2f + 0.1f * c));
+                block.setSample(c, i, static_cast<float>(std::sin((start + i) * 0.07 * (c + 1))) * (0.2f + 0.1f * static_cast<float>(c)));
         p.processBlock(block, midi);
         for (int i = 0; i < count; ++i)
             for (int c = 0; c < out; ++c)
@@ -45,7 +49,7 @@ std::vector<float> render(int blockSize, int main, int side, int out, int mode, 
                 const float value = block.getSample(c, i);
                 require(std::isfinite(value), "Output must remain finite");
                 if (main == 2 && mode == 0 && out == 2)
-                    require(value == block.getSample(0, i), "L/R must be dual mono");
+                    require(exact(value, block.getSample(0, i)), "L/R must be dual mono");
                 result.push_back(value);
             }
     }
@@ -132,16 +136,16 @@ std::vector<float> renderSilenceTransitions(int blockSize, int silenceMode, int 
         for (int i = 0; i < count; ++i) result.push_back(block.getSample(0, i));
     }
     for (int t = 200 + hold - 1; t < 400; ++t)
-        require(result[static_cast<size_t>(t)] == (silenceMode == 1 ? (t % 8 < 4 ? 0.25f : -0.25f) : 0),
+        require(exact(result[static_cast<size_t>(t)], (silenceMode == 1 ? (t % 8 < 4 ? 0.25f : -0.25f) : 0)),
                 "A silent sidechain must trigger the selected action after exactly 50 ms");
     for (int t = 600 + hold - 1; t < 800; ++t)
-        require(result[static_cast<size_t>(t)] == (silenceMode == 1 ? (t % 12 < 6 ? 0.5f : -0.5f) : 0),
+        require(exact(result[static_cast<size_t>(t)], (silenceMode == 1 ? (t % 12 < 6 ? 0.5f : -0.5f) : 0)),
                 "A silent main input must bypass the sidechain or mute");
     for (int t = 900 + hold - 1; t < 1000; ++t)
-        require(result[static_cast<size_t>(t)] == 0, "Two silent sources must mute in either mode");
+        require(exact(result[static_cast<size_t>(t)], 0), "Two silent sources must mute in either mode");
     for (int t = 400; t < 408; ++t)
-        require(result[static_cast<size_t>(t)] == 0, "Recovery must discard stale cycles and capture fresh boundaries");
-    require(result[420] != 0, "Interleaving must resume after fresh cycles arrive");
+        require(exact(result[static_cast<size_t>(t)], 0), "Recovery must discard stale cycles and capture fresh boundaries");
+    require(!exact(result[420], 0), "Interleaving must resume after fresh cycles arrive");
     return result;
 }
 
@@ -161,8 +165,10 @@ void checkSilenceHold()
     juce::MidiBuffer midi;
     p.processBlock(block, midi);
     for (int i = 0; i < 64; ++i)
-        require(block.getSample(0, i) == (i < 50 ? 0.25f : 0.0f),
+        require(exact(block.getSample(0, i), (i < 50 ? 0.25f : 0.0f)),
                 "Below-threshold intervals shorter than 50 ms must not trigger silence handling");
+}
+
 }
 
 int main()
@@ -186,10 +192,10 @@ int main()
             "Mono input must force sidechain even when mode is automated to L/R");
 
     DistInterleaveProcessor p;
-    require(p.parameters.getRawParameterValue("cycles")->load() == 1, "Cycles default");
-    require(p.parameters.getRawParameterValue("mix")->load() == 100, "Mix default");
-    require(p.parameters.getRawParameterValue("threshold")->load() == -90, "Silence threshold default");
-    require(p.parameters.getRawParameterValue("silenceMode")->load() == 0, "Silence mode defaults to Mute");
+    require(exact(p.parameters.getRawParameterValue("cycles")->load(), 1), "Cycles default");
+    require(exact(p.parameters.getRawParameterValue("mix")->load(), 100), "Mix default");
+    require(exact(p.parameters.getRawParameterValue("threshold")->load(), -90), "Silence threshold default");
+    require(exact(p.parameters.getRawParameterValue("silenceMode")->load(), 0), "Silence mode defaults to Mute");
     set(p, "mix", 0);
     set(p, "gain", 2);
     p.prepareToPlay(48000, 32);
@@ -199,14 +205,14 @@ int main()
     p.processBlock(block, midi);
     for (int c = 0; c < 2; ++c)
         for (int i = 0; i < 32; ++i)
-            require(block.getSample(c, i) == 2, "Dry L/R must downmix, apply gain, and never clip");
+            require(exact(block.getSample(c, i), 2), "Dry L/R must downmix, apply gain, and never clip");
 
     set(p, "mode", 1);
     set(p, "mix", 100);
     p.prepareToPlay(48000, 32);
     for (int i = 0; i < 32; ++i) { block.setSample(0, i, 1.5f); block.setSample(1, i, 0.5f); }
     p.processBlock(block, midi);
-    require(block.getSample(0, 0) == 3 && block.getSample(1, 0) == 1,
+    require(exact(block.getSample(0, 0), 3) && exact(block.getSample(1, 0), 1),
             "Disabled sidechain must pass the main input with output gain");
 
     set(p, "cycles", 87); set(p, "channels", 2); set(p, "mix", 37);
@@ -216,19 +222,19 @@ int main()
     DistInterleaveProcessor restored;
     restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     for (const char* id : {"mode", "channels", "cycles", "gain", "mix", "threshold", "silenceMode"})
-        require(p.parameters.getRawParameterValue(id)->load() == restored.parameters.getRawParameterValue(id)->load(),
+        require(exact(p.parameters.getRawParameterValue(id)->load(), restored.parameters.getRawParameterValue(id)->load()),
                 "All parameters must round-trip through host state");
     const char invalid[] = "invalid state";
     restored.setStateInformation(invalid, sizeof(invalid));
-    require(restored.parameters.getRawParameterValue("cycles")->load() == 87, "Invalid state must be ignored");
+    require(exact(restored.parameters.getRawParameterValue("cycles")->load(), 87), "Invalid state must be ignored");
     auto legacy = p.parameters.copyState();
     legacy.removeChild(legacy.getChildWithProperty("id", "threshold"), nullptr);
     legacy.removeChild(legacy.getChildWithProperty("id", "silenceMode"), nullptr);
     juce::AudioProcessor::copyXmlToBinary(*legacy.createXml(), state);
     restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    require(restored.parameters.getRawParameterValue("threshold")->load() == -90
-            && restored.parameters.getRawParameterValue("silenceMode")->load() == 0,
+    require(exact(restored.parameters.getRawParameterValue("threshold")->load(), -90)
+            && exact(restored.parameters.getRawParameterValue("silenceMode")->load(), 0),
             "Legacy sessions must load the new defaults even over a previously loaded state");
-    require(restored.parameters.getRawParameterValue("cycles")->load() == 87, "Legacy parameters must be preserved");
+    require(exact(restored.parameters.getRawParameterValue("cycles")->load(), 87), "Legacy parameters must be preserved");
     std::cout << "Processor tests passed\n";
 }

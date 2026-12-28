@@ -1,3 +1,4 @@
+#include "testing/AU.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <array>
@@ -30,22 +31,8 @@ OSStatus input(void*, AudioUnitRenderActionFlags*, const AudioTimeStamp* time,
 int main(int argc, char** argv)
 {
     if (argc != 2) return 2;
-    auto url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(argv[1]),
-                                                       static_cast<CFIndex>(std::strlen(argv[1])), true);
-    auto bundle = CFBundleCreate(nullptr, url);
-    CFRelease(url);
-    if (!bundle || !CFBundleLoadExecutable(bundle))
-    { std::fputs("Could not load the AU bundle\n", stderr); return 3; }
-    auto factory = reinterpret_cast<AudioComponentFactoryFunction>(
-        CFBundleGetFunctionPointerForName(bundle, CFSTR("DistInterleaveAUFactory")));
-    if (!factory) return 4;
-    AudioComponentDescription description {kAudioUnitType_Effect, 'Ditl', 'VSil', 0, 0};
-    auto component = AudioComponentRegister(&description, CFSTR("DistInterleave test"), 0x100, factory);
-    if (!component)
-    {
-        std::fputs("AudioComponentRegister failed (macOS service access may be sandboxed)\n", stderr);
-        return 5;
-    }
+    CFBundleRef bundle = nullptr;
+    auto component = kit::loadAU(argv[1], bundle);
     for (UInt32 main : {1u, 2u})
         for (UInt32 side : {1u, 2u})
             for (UInt32 output : {1u, 2u})
