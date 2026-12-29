@@ -156,8 +156,13 @@ void DistInterleaveProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                                            detection == 1 ? b.left : b.right);
 
         const float wetAmount = mixRamp.getNextValue(), outputGain = gainRamp.getNextValue();
-        const float left = (dry.left + wetAmount * (wet.left - dry.left)) * outputGain;
-        const float right = (dry.right + wetAmount * (wet.right - dry.right)) * outputGain;
+        // Avoid losing quiet cycle samples to cancellation with a louder dry input.
+        const auto blend = [wetAmount, outputGain](float d, float w)
+        {
+            return (wetAmount >= 1.0f ? w : d + wetAmount * (w - d)) * outputGain;
+        };
+        const float left = blend(dry.left, wet.left);
+        const float right = blend(dry.right, wet.right);
         output.setSample(0, i, output.getNumChannels() == 1 ? (left + right) * 0.5f : left);
         if (output.getNumChannels() == 2) output.setSample(1, i, right);
     }

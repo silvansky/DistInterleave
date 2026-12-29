@@ -56,6 +56,55 @@ std::vector<float> render(int blockSize, int main, int side, int out, int mode, 
     return result;
 }
 
+void checkCycleMix()
+{
+    for (const bool sidechain : {false, true})
+        for (const float mix : {0.0f, 25.0f, 100.0f})
+        {
+            DistInterleaveProcessor p;
+            layout(p, sidechain ? 1 : 2, sidechain ? 1 : 0, 2);
+            set(p, "mix", mix);
+            set(p, "gain", 2.0f);
+            p.prepareToPlay(48000, 127);
+            juce::MidiBuffer midi;
+            const auto source = [](int t, float level)
+            {
+                return t % 4 == 1 || t % 4 == 2 ? level : -level;
+            };
+            // Both cycles start at 1. A tiny first sample must survive full-wet playback at 5.
+            const auto a = [&](int t) { return t == 1 ? 1.0e-9f : source(t, 0.25f); };
+            const auto b = [&](int t) { return source(t, 0.75f); };
+            int start = 0;
+            for (int count : {1, 4, 1, 3, 4, 64, 127, 11})
+            {
+                juce::AudioBuffer<float> block(2, count);
+                for (int i = 0; i < count; ++i)
+                {
+                    block.setSample(0, i, a(start + i));
+                    block.setSample(1, i, b(start + i));
+                }
+                p.processBlock(block, midi);
+                for (int i = 0; i < count; ++i)
+                {
+                    const int t = start + i;
+                    const float dry = sidechain ? a(t) : (a(t) + b(t)) * 0.5f;
+                    const float wet = t < 5 ? 0.0f : ((t - 5) % 8 < 4 ? a(t - 4) : b(t - 4));
+                    const float expected = 2.0f * ((1 - mix / 100) * dry + mix / 100 * wet);
+                    for (int c = 0; c < 2; ++c)
+                        if (!exact(block.getSample(c, i), expected))
+                        {
+                            std::cerr << "Cycle mix " << mix << "% sidechain=" << sidechain
+                                      << " block=" << start << "+" << count << " sample=" << t
+                                      << " channel=" << c << " expected " << expected
+                                      << " got " << block.getSample(c, i) << '\n';
+                            std::exit(1);
+                        }
+                }
+                start += count;
+            }
+        }
+}
+
 void checkSilenceRouting()
 {
     for (int main : {1, 2})
@@ -174,6 +223,7 @@ void checkSilenceHold()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    checkCycleMix();
     checkSilenceRouting();
     checkSilenceHold();
     for (int silenceMode : {0, 1})
